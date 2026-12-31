@@ -1,0 +1,84 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Shellcheck
+        run: shellcheck scripts/*.sh tests/*.sh
+
+      - name: actionlint
+        env:
+          # renovate: datasource=github-releases depName=rhysd/actionlint extractVersion=^v(?<version>.+)$
+          ACTIONLINT_VERSION: 1.7.8
+          ACTIONLINT_SHA256: be92c2652ab7b6d08425428797ceabeb16e31a781c07bc388456b4e592f3e36a
+        run: |
+          curl --silent --show-error --fail --location --retry 3 \
+            --output "$RUNNER_TEMP/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check --quiet
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+
+      - name: Upload tests
+        run: tests/upload.test.sh
+
+      - name: Maven tests
+        run: tests/maven.test.sh
+
+  source-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start mock Trivista
+        run: |
+          python3 tests/mock-trivista.py 18080 "$RUNNER_TEMP/requests.jsonl" 201 &
+          for _ in $(seq 50); do curl --silent --output /dev/null http://127.0.0.1:18080/ && break; sleep 0.1; done
+
+      - name: Show Maven
+        run: |
+          command -v mvn
+          head -n 1 "$(readlink -f "$(command -v mvn)")"
+          mvn --version
+
+      - name: Copy the Maven fixture to the checkout root
+        run: cp -r tests/fixtures/maven/. .
+
+      - name: Scan the Maven fixture
+        uses: ./source-scan
+        with:
+          url: http://127.0.0.1:18080
+          token: test-token
+          product: fixture
+
+      - name: Check the upload
+        env:
+          REQUESTS: ${{ runner.temp }}/requests.jsonl
+          OUT: ${{ runner.temp }}/trivista
+        run: |
+          jq -c '{path, fields: (.fields | del(.sbom, .scan))}' "$REQUESTS"
+          test "$(jq -r .path "$REQUESTS")" = /api/commits
+          test "$(jq -r .fields.product "$REQUESTS")" = fixture
+          test "$(jq -r .fields.repo "$REQUESTS")" = action-trivista
+          jq -e '.fields.sbom.content | fromjson | .metadata.tools.components | any(.group == "aquasecurity" and .name == "trivy")' "$REQUESTS" > /dev/null
+          jq -e '.fields.scan.content | fromjson | .SchemaVersion == 2' "$REQUESTS" > /dev/null
+          jq -e '.fields.scan.content | fromjson | [.Results[]? | (.Vulnerabilities // []), (.Licenses // [])] | flatten | length == 0' "$REQUESTS" > /dev/null
+          for purl in \
+            pkg:maven/org.apache.commons/commons-lang3@3.14.0 \
+            pkg:maven/com.google.guava/failureaccess@1.0.1 \
+            pkg:maven/com.example/module-b@1.0.0; do
+            jq -e --arg purl "$purl" '.fields.sbom.content | fromjson | .components | any(.purl == $purl)' "$REQUESTS" > /dev/null
+          done
+          test ! -e sbom.cdx.json && test ! -e scan.json && test ! -e trivy-fs.json

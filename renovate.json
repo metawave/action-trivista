@@ -1,0 +1,15 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["helpers:pinGitHubActionDigests"],
+  "minimumReleaseAge": "3 days",
+  "customManagers": [
+    {
+      "description": "Tool versions in action.yml and workflows, annotated '# renovate: datasource=... depName=... [extractVersion=...]' on the line above",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)action\\.yml$/", "/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)( extractVersion=(?<extractVersion>\\S+))?\\s+\\S+: (?<currentValue>\\S+)"
+      ]
+    }
+  ]
+}
