@@ -4,8 +4,10 @@
 # Env: MAVEN_REPOSITORY, the local repository to fill.
 set -euo pipefail
 
+pom_files=$(find . -name pom.xml -not -path '*/target/*' -not -path '*/node_modules/*' -not -path './.git/*' | sort)
 roots=()
 while IFS= read -r pom; do
+  [ -n "$pom" ] || continue
   dir=$(dirname "$pom")
   root=true
   parent=$dir
@@ -14,7 +16,7 @@ while IFS= read -r pom; do
     if [ -f "$parent/pom.xml" ]; then root=false; break; fi
   done
   if $root; then roots+=("$dir"); fi
-done < <(find . -name pom.xml -not -path '*/target/*' -not -path '*/node_modules/*' -not -path './.git/*' | sort)
+done <<< "$pom_files"
 
 if [ ${#roots[@]} -eq 0 ]; then
   echo "No pom.xml found, skipping Maven"
@@ -36,17 +38,30 @@ for root in "${roots[@]}"; do
     maven=$(command -v mvn) || { echo "::error::pom.xml found in $root, but neither mvnw nor mvn is available"; exit 1; }
   fi
 
+  maven_command=("$maven")
+  if [ ! -x "$maven" ]; then
+    IFS= read -r shebang < "$maven" || true
+    case $shebang in
+      *bash*) maven_command=(bash "$maven") ;;
+      *) maven_command=(sh "$maven") ;;
+    esac
+  fi
+
   echo "Resolving Maven dependencies in $root"
   (
+    trap 'if [ $? -ne 0 ]; then echo "::error::resolving Maven dependencies in $root failed; not uploading an incomplete SBOM"; fi' EXIT
     cd "$root"
     # dependency:collect downloads the POMs of dependencies, parents and BOMs without building or downloading jars.
-    sh "$maven" --batch-mode --no-transfer-progress dependency:collect -Dmaven.repo.local="$MAVEN_REPOSITORY"
+    "${maven_command[@]}" --batch-mode --no-transfer-progress dependency:collect -Dmaven.repo.local="$MAVEN_REPOSITORY"
     # Multi-module builds refer to their own modules, which Maven never downloads; install those POMs locally.
+    modules=$(find . -name pom.xml -not -path '*/target/*' | sort)
     while IFS= read -r pom; do
-      sh "$maven" --batch-mode --no-transfer-progress --quiet \
+      [ -n "$pom" ] || continue
+      "${maven_command[@]}" --batch-mode --no-transfer-progress --quiet \
         org.apache.maven.plugins:maven-install-plugin:3.1.3:install-file \
         -Dfile="$pom" -DpomFile="$pom" -Dpackaging=pom -Dmaven.repo.local="$MAVEN_REPOSITORY"
-    done < <(find . -name pom.xml -not -path '*/target/*' | sort)
-  ) || { echo "::error::resolving Maven dependencies in $root failed; not uploading an incomplete SBOM"; exit 1; }
+    done <<< "$modules"
+  )
 done
-echo "$(find "$MAVEN_REPOSITORY" -name '*.pom' | wc -l) POMs in the local Maven repository"
+pom_count=$(find "$MAVEN_REPOSITORY" -name '*.pom' | wc -l)
+echo "$pom_count POMs in the local Maven repository"

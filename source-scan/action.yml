@@ -30,7 +30,8 @@ runs:
       id: maven
       shell: bash
       run: |
-        if [ -n "$(find . -name pom.xml -not -path '*/target/*' -not -path '*/node_modules/*' -print -quit)" ]; then
+        pom=$(find . -name pom.xml -not -path '*/target/*' -not -path '*/node_modules/*' -print -quit)
+        if [ -n "$pom" ]; then
           echo "found=true" >> "$GITHUB_OUTPUT"
         fi
 
