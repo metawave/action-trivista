@@ -16,7 +16,7 @@ platform=()
 
 export TRIVY_DISABLE_TELEMETRY=true TRIVY_SKIP_VERSION_CHECK=true
 
-trivy image --skip-db-update --quiet "${platform[@]}" --format cyclonedx --output "$OUTPUT_DIR/sbom.cdx.json" "${ignore[@]}" "$name@$DIGEST"
+trivy image --skip-db-update --quiet "${platform[@]}" --format cyclonedx --output "$OUTPUT_DIR/sbom.cdx.json" "$name@$DIGEST"
 trivy image --skip-db-update --quiet "${platform[@]}" --format json --scanners misconfig,secret \
   --image-config-scanners misconfig,secret --show-suppressed --list-all-pkgs=false \
   --output "$OUTPUT_DIR/scan.json" "${ignore[@]}" "$name@$DIGEST"
