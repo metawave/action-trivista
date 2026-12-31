@@ -65,3 +65,73 @@ shellcheck scripts/*.sh tests/*.sh
 actionlint
 tests/upload.test.sh
 ```
+
+## Image scan
+
+`image-scan` scans a pushed image by its digest with `trivy image` and uploads the image version's CycloneDX SBOM, its scan (misconfigurations and secrets, including those of the image configuration) and the checkout's `.trivyignore.yaml` to `POST /api/image_versions`, with the commit and the branch or Git tag of the run. Run it after the workflow has pushed the image, in a separate job that receives the digest, so that a failed upload does not block the rest of the release and can be rerun on its own. It uses the registry login of the workflow, so private images work after `docker/login-action`.
+
+```yaml
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+
+  scan-image:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read # pull the pushed image from GHCR
+    environment: trivista
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: metawave/action-trivista/image-scan@<commit SHA> # replace with a release commit
+        with:
+          url: https://trivista.example.com
+          token: ${{ secrets.TRIVISTA_TOKEN }}
+          image: ghcr.io/${{ github.repository }}
+          digest: ${{ needs.build.outputs.digest }}
+          # platform: linux/amd64 # for a multi-platform image, the platform it runs on
+```
+
+| Input | Required | Description |
+|---|---|---|
+| `url` | yes | Trivista base URL, `https://...` |
+| `token` | yes | Trivista upload token |
+| `image` | yes | Image name with its registry; a tag or digest is dropped |
+| `digest` | yes | The digest the registry knows the pushed image by; for a multi-platform image the digest of its index |
+| `platform` | no | Platform to scan in a multi-platform image, for example `linux/arm64` |
+| `product` | no | Product in Trivista; default the repository name |
+
+The job fails when the digest is missing or not `sha256:` followed by 64 hex digits. A build of a Git tag uploads the image with `tag`, a branch build with `branch`.

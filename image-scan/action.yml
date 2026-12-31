@@ -1,0 +1,63 @@
+name: Trivista image scan
+description: >-
+  Scan a pushed image by its digest with Trivy and upload the image version's CycloneDX SBOM, its scan
+  (misconfigurations and secrets) and the .trivyignore.yaml of the checkout to Trivista, with the commit and the branch
+  or Git tag of this run. Trivista evaluates vulnerabilities and licenses itself. Findings never fail the job. Uses the
+  registry login of the workflow, so private images work.
+inputs:
+  url:
+    description: Trivista base URL, https://...
+    required: true
+  token:
+    description: Trivista upload token
+    required: true
+  image:
+    description: Image name with its registry, for example ghcr.io/acme/shop-web; a tag or digest is dropped
+    required: true
+  digest:
+    description: >-
+      The digest the registry knows the pushed image by, for example the digest output of
+      docker/build-push-action; for a multi-platform image the digest of its index
+    required: true
+  platform:
+    description: Platform to scan in a multi-platform image, for example linux/arm64 (default Trivy's choice)
+    default: ''
+  product:
+    description: Product in Trivista (default the repository name)
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install Trivy
+      shell: bash
+      env:
+        # renovate: datasource=github-releases depName=aquasecurity/trivy extractVersion=^v(?<version>.+)$
+        TRIVY_VERSION: 0.77.0
+        # Checksums from the release's trivy_0.77.0_checksums.txt; update them together with the version
+        TRIVY_SHA256_LINUX_64BIT: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        TRIVY_SHA256_LINUX_ARM64: fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
+      run: bash "$GITHUB_ACTION_PATH/../scripts/install-trivy.sh"
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ inputs.digest }}
+        PLATFORM: ${{ inputs.platform }}
+        OUTPUT_DIR: ${{ runner.temp }}/trivista
+      run: |
+        mkdir -p "$OUTPUT_DIR"
+        bash "$GITHUB_ACTION_PATH/../scripts/scan-image.sh"
+
+    - name: Upload to Trivista
+      shell: bash
+      env:
+        TRIVISTA_URL: ${{ inputs.url }}
+        TRIVISTA_TOKEN: ${{ inputs.token }}
+        PRODUCT: ${{ inputs.product }}
+        IMAGE: ${{ steps.scan.outputs.image }}
+        DIGEST: ${{ inputs.digest }}
+        SBOM: ${{ runner.temp }}/trivista/sbom.cdx.json
+        SCAN: ${{ runner.temp }}/trivista/scan.json
+      run: bash "$GITHUB_ACTION_PATH/../scripts/upload.sh"

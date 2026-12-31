@@ -33,6 +33,8 @@ jobs:
       - name: Upload tests
         run: tests/upload.test.sh
 
+      - name: Image tests
+        run: tests/image.test.sh
       - name: Maven tests
         run: tests/maven.test.sh
 
@@ -82,3 +84,34 @@ jobs:
             jq -e --arg purl "$purl" '.fields.sbom.content | fromjson | .components | any(.purl == $purl)' "$REQUESTS" > /dev/null
           done
           test ! -e sbom.cdx.json && test ! -e scan.json && test ! -e trivy-fs.json
+
+  image-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start mock Trivista
+        run: |
+          python3 tests/mock-trivista.py 18080 "$RUNNER_TEMP/requests.jsonl" 201 &
+          for _ in $(seq 50); do curl --silent --output /dev/null http://127.0.0.1:18080/ && break; sleep 0.1; done
+
+      - name: Scan a public image by digest
+        uses: ./image-scan
+        with:
+          url: http://127.0.0.1:18080
+          token: test-token
+          image: mirror.gcr.io/library/alpine
+          digest: sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+
+      - name: Check the upload
+        env:
+          REQUESTS: ${{ runner.temp }}/requests.jsonl
+        run: |
+          jq -c '{path, fields: (.fields | del(.sbom, .scan))}' "$REQUESTS"
+          test "$(jq -r .path "$REQUESTS")" = /api/image_versions
+          test "$(jq -r .fields.image "$REQUESTS")" = mirror.gcr.io/library/alpine
+          test "$(jq -r .fields.digest "$REQUESTS")" = sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+          jq -e '.fields.sbom.content | fromjson | .components | length > 0' "$REQUESTS" > /dev/null
+          jq -e '.fields.scan.content | fromjson | .SchemaVersion == 2 and .ArtifactType == "container_image"' "$REQUESTS" > /dev/null
+          jq -e '.fields.scan.content | fromjson | [.Results[]? | (.Vulnerabilities // []), (.Licenses // [])] | flatten | length == 0' "$REQUESTS" > /dev/null
