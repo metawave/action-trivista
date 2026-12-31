@@ -10,7 +10,7 @@ export HOME=${TRIVY_HOME:-$HOME}
 export TRIVY_DISABLE_TELEMETRY=true TRIVY_SKIP_VERSION_CHECK=true
 
 # --offline-scan: dependencies come from lockfiles and the local Maven repository, never from Maven Central.
-trivy fs --offline-scan --skip-db-update --quiet --format cyclonedx --output "$OUTPUT_DIR/sbom.cdx.json" "${ignore[@]}" .
+trivy fs --offline-scan --skip-db-update --quiet --format cyclonedx --output "$OUTPUT_DIR/sbom.cdx.json" .
 trivy fs --offline-scan --skip-db-update --quiet --format json --scanners misconfig,secret --show-suppressed \
   --list-all-pkgs=false --output "$OUTPUT_DIR/scan.json" "${ignore[@]}" .
 

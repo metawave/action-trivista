@@ -33,6 +33,9 @@ jobs:
       - name: Upload tests
         run: tests/upload.test.sh
 
+      - name: Maven tests
+        run: tests/maven.test.sh
+
   source-scan:
     runs-on: ubuntu-latest
     steps:
@@ -43,6 +46,12 @@ jobs:
         run: |
           python3 tests/mock-trivista.py 18080 "$RUNNER_TEMP/requests.jsonl" 201 &
           for _ in $(seq 50); do curl --silent --output /dev/null http://127.0.0.1:18080/ && break; sleep 0.1; done
+
+      - name: Show Maven
+        run: |
+          command -v mvn
+          head -n 1 "$(readlink -f "$(command -v mvn)")"
+          mvn --version
 
       - name: Copy the Maven fixture to the checkout root
         run: cp -r tests/fixtures/maven/. .

@@ -5,7 +5,8 @@ set -euo pipefail
 
 sbom=$1
 scan=$2
-echo "SBOM components: $(jq '[.components // [] | length] | add' "$sbom")"
+components=$(jq '.components // [] | length' "$sbom")
+echo "SBOM components: $components"
 jq -r '
   [.Results[]? | (.Misconfigurations // [])[], (.Secrets // [])[],
     ((.ExperimentalModifiedFindings // [])[] | select(.Status == "ignored") | .Finding)]
